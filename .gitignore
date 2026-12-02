@@ -1,0 +1,4 @@
+/build/
+/slurm-*.out
+/data/
+/.DS_Store
