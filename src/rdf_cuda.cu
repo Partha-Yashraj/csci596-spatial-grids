@@ -1,6 +1,6 @@
 #include <cuda_runtime.h>
 
-#include "rdf.h"
+#include "rdf_grid.h"
 
 #include <algorithm>
 #include <chrono>
@@ -110,38 +110,91 @@ __global__ static void histogram_all_pairs(const Particle *particles, size_t cou
     }
 }
 
+__global__ static void histogram_cell_grid(const Particle *particles, size_t count,
+                                           const size_t *offsets, GridShape shape,
+                                           RdfParameters parameters, HistogramCount *histogram)
+{
+    const size_t thread = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t stride = static_cast<size_t>(gridDim.x) * blockDim.x;
+    for (size_t i = thread; i < count; i += stride) {
+        const Cell cell = particle_cell(particles[i], shape);
+        const AxisNeighbors nx = adjacent_cells(cell.x, shape.cells[0]);
+        const AxisNeighbors ny = adjacent_cells(cell.y, shape.cells[1]);
+        const AxisNeighbors nz = adjacent_cells(cell.z, shape.cells[2]);
+        for (int z = 0; z < nz.count; ++z) {
+            for (int y = 0; y < ny.count; ++y) {
+                for (int x = 0; x < nx.count; ++x) {
+                    const size_t neighbor = cell_number(nx.index[x], ny.index[y], nz.index[z], shape);
+                    const size_t begin = offsets[neighbor] > i ? offsets[neighbor] : i + 1;
+                    for (size_t j = begin; j < offsets[neighbor + 1]; ++j) {
+                        count_pair(particles, i, j, parameters, histogram);
+                    }
+                }
+            }
+        }
+    }
+}
+
 using Clock = std::chrono::steady_clock;
 
 struct Timing {
+    double grid_build_ms;
     float kernel_ms;
     double total_ms;
 };
 
-static Timing run_histogram(const RdfInput &input, HistogramCount *histogram,
-                            const Event &start, const Event &stop)
+static Timing run_histogram(const RdfInput &input, bool use_grid, HistogramCount *histogram,
+                            const Event &start, const Event &stop,
+                            HistogramCount *candidates = nullptr)
 {
     const auto begin = Clock::now();
+    CellGrid grid;
+    if (use_grid) {
+        grid = build_cell_grid(input);
+    }
+    const double grid_build_ms = use_grid
+        ? std::chrono::duration<double, std::milli>(Clock::now() - begin).count()
+        : 0.0;
+
     float kernel_ms;
     {
         DeviceBuffer<Particle> particles(input.count);
+        DeviceBuffer<size_t> offsets(grid.offsets.size());
         DeviceBuffer<HistogramCount> counts(input.parameters.bins);
-        particles.upload(input.particles);
+        particles.upload(use_grid ? grid.particles.data() : input.particles);
+        if (use_grid) {
+            offsets.upload(grid.offsets.data());
+        }
         check_cuda(cudaMemset(counts.data(), 0, counts.bytes()), "zero histogram");
 
-        constexpr unsigned tile_width = 16;
-        const auto tiles = static_cast<unsigned>(
-            std::min<size_t>((input.count + tile_width - 1) / tile_width, 256));
         start.record();
-        histogram_all_pairs<<<dim3(tiles, tiles), dim3(tile_width, tile_width)>>>(
-            particles.data(), input.count, input.parameters, counts.data());
-        check_cuda(cudaGetLastError(), "launch all-pairs kernel");
+        if (use_grid) {
+            constexpr unsigned threads = 128;
+            const auto blocks = static_cast<unsigned>(
+                std::min<size_t>((input.count + threads - 1) / threads, 4096));
+            histogram_cell_grid<<<blocks, threads>>>(
+                particles.data(), input.count, offsets.data(), grid.shape,
+                input.parameters, counts.data());
+        } else {
+            constexpr unsigned tile_width = 16;
+            const auto tiles = static_cast<unsigned>(
+                std::min<size_t>((input.count + tile_width - 1) / tile_width, 256));
+            histogram_all_pairs<<<dim3(tiles, tiles), dim3(tile_width, tile_width)>>>(
+                particles.data(), input.count, input.parameters, counts.data());
+        }
+        check_cuda(cudaGetLastError(), "launch histogram kernel");
         stop.record();
         stop.wait();
         counts.download(histogram);
         kernel_ms = stop.milliseconds_since(start);
     }
+
     const double total_ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
-    return {kernel_ms, total_ms};
+    if (candidates != nullptr) {
+        const HistogramCount count = input.count;
+        *candidates = use_grid ? grid_candidate_pairs(grid) : count * (count - 1) / 2;
+    }
+    return {grid_build_ms, kernel_ms, total_ms};
 }
 
 static int parse_repetitions(const char *argument)
@@ -156,8 +209,9 @@ static int parse_repetitions(const char *argument)
 
 int main(int argc, char **argv)
 {
-    if ((argc != 5 && argc != 6) || std::strcmp(argv[1], "all") != 0) {
-        std::fprintf(stderr, "Usage: %s all SNAPSHOT CUTOFF BINS [REPEATS]\n", argv[0]);
+    if ((argc != 5 && argc != 6) ||
+        (std::strcmp(argv[1], "all") != 0 && std::strcmp(argv[1], "grid") != 0)) {
+        std::fprintf(stderr, "Usage: %s {all|grid} SNAPSHOT CUTOFF BINS [REPEATS]\n", argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -172,12 +226,15 @@ int main(int argc, char **argv)
         const Event start;
         const Event stop;
 
-        run_histogram(input, histogram.data(), start, stop);
-        std::fputs("method,particles,cutoff,repetition,kernel_ms,total_ms\n", stderr);
+        const bool use_grid = std::strcmp(argv[1], "grid") == 0;
+        HistogramCount candidates;
+        run_histogram(input, use_grid, histogram.data(), start, stop, &candidates);
+        std::fputs("method,particles,cutoff,repetition,candidate_pairs,grid_build_ms,kernel_ms,total_ms\n", stderr);
         for (int repetition = 1; repetition <= repetitions; ++repetition) {
-            const Timing timing = run_histogram(input, histogram.data(), start, stop);
-            std::fprintf(stderr, "all,%zu,%.12g,%d,%.6f,%.6f\n", input.count,
-                         input.parameters.cutoff, repetition, timing.kernel_ms, timing.total_ms);
+            const Timing timing = run_histogram(input, use_grid, histogram.data(), start, stop);
+            std::fprintf(stderr, "%s,%zu,%.12g,%d,%llu,%.6f,%.6f,%.6f\n", argv[1],
+                         input.count, input.parameters.cutoff, repetition, candidates,
+                         timing.grid_build_ms, timing.kernel_ms, timing.total_ms);
         }
         print_histogram(histogram.data(), histogram.size());
     } catch (const std::exception &error) {

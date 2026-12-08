@@ -18,7 +18,7 @@ build/rdf_input.o: src/rdf_input.c src/rdf.h
 build/rdf_cpu: src/rdf_cpu.c src/rdf.h build/rdf_input.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) -ffp-contract=off $(LDFLAGS) -o $@ $< build/rdf_input.o $(LDLIBS)
 
-build/rdf_cuda: src/rdf_cuda.cu src/rdf.h build/rdf_input.o
+build/rdf_cuda: src/rdf_cuda.cu src/rdf.h src/rdf_grid.h build/rdf_input.o
 	$(NVCC) $(CPPFLAGS) $(NVCCFLAGS) -arch=$(CUDA_ARCH) $(LDFLAGS) -o $@ $< build/rdf_input.o $(LDLIBS)
 
 check: build/rdf_cpu
