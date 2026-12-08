@@ -1,10 +1,8 @@
-# When Do Spatial Grids Speed Up GPU Pair Counting?
-
-CSCI 596 final project · Partha Yashraj
+# GPU Pair-Distance Histograms
 
 ## Problem
 
-A pair-distance histogram shows which separations between atoms are common. For short-range structure, only pairs below a chosen cutoff contribute. The Assignment 6 all-pairs approach still visits roughly 134 million unique pairs for a 16,384-atom snapshot. This project asks when a spatial grid saves enough distance checks to make the entire calculation faster on one GPU.
+This project compares two CUDA methods for counting particle-pair distances in a periodic rectangular box. A distance histogram shows which separations are common. For short-range structure, only pairs below a distance cutoff contribute. The all-pairs baseline tests all 134 million unique pairs in the bundled 16,384-particle snapshot. The grid method tests whether skipping distant groups pays off after grid construction and transfers.
 
 ## Methods
 
@@ -17,7 +15,7 @@ Both CUDA methods count each qualifying pair once and use the same distance and 
 
 ## Validation and results
 
-Both CUDA methods matched the CPU histogram bin for bin on the four-atom wraparound test at both cutoffs. They also matched on the 16,384-atom Assignment 6 snapshot and a 131,072-atom periodic replication at all three benchmark cutoffs.
+Both CUDA methods matched the CPU histogram bin for bin on the four-atom wraparound test at both cutoffs. They also matched on the bundled 16,384-particle snapshot and its 131,072-particle periodic replica at all three benchmark cutoffs.
 
 Discovery job `15892109` used one NVIDIA Tesla P100 (16 GB), CUDA 12.6, and 100 histogram bins. The table reports medians of three timed runs per method and cutoff, following one warm-up. All-pairs checked 134,209,536 candidate pairs at the smaller size and 8,589,869,056 at the larger size. Grid speedup is all-pairs total time divided by grid total time.
 
@@ -38,7 +36,7 @@ At cutoff 10, the smaller box had two cells along each axis. With periodic wrapa
 
 Cutoff 2.5 gave the largest gains at both sizes. At 16,384 atoms and cutoff 5, the median gain was modest, and one grid trial took longer than all three all-pairs trials. Both inputs came from one particle arrangement at the same density. The results describe these boxes on one GPU.
 
-## Run the CPU reference
+## Run on your own machine
 
 From the repository root:
 
@@ -47,7 +45,21 @@ make check
 ./build/rdf_cpu tests/periodic.pos 2 4
 ```
 
-The arguments are an input path, a distance cutoff, and a bin count. The input starts with the three box lengths, followed by the particle count and one `x y z` row per particle. Use a positive cutoff no larger than half the shortest box side. The output is a CSV of raw counts over equal-width bins from zero up to, and excluding, the cutoff. Supply your own snapshot in this format for larger tests.
+To build the CUDA executable, run `make cuda` with a CUDA toolkit available. The default target is `sm_60` for the benchmark P100. Set `CUDA_ARCH` when building for a different GPU. Run either method directly with an input path, cutoff, bin count, and optional repeat count.
+
+```sh
+make cuda
+./build/rdf_cuda all data/benchmark-16384.pos 2.5 100
+./build/rdf_cuda grid data/benchmark-16384.pos 2.5 100
+```
+
+Each executable writes raw histogram counts to standard output. The CUDA executable writes timings to standard error.
+
+## Input format
+
+[The bundled 16,384-particle snapshot](data/benchmark-16384.pos) is the exact input used for the smaller benchmark. Its box has side lengths of 27.35962 simulation units. You can put your own snapshot in `data/` or pass a path anywhere else.
+
+The text file starts with the three box lengths, followed by the particle count and one `x y z` row per particle. Use a positive cutoff no larger than half the shortest box side. The histogram has equal-width bins from zero up to, and excluding, the cutoff.
 
 ## Check Discovery GPU access
 
@@ -67,23 +79,29 @@ Run the job from the checkout root. It builds for a P100, then verifies both CUD
 sbatch scripts/discovery-benchmark.slurm
 ```
 
-After the small checks pass, copy the Assignment 6 snapshot to `data/pos.d` on Discovery and submit the full comparison:
+To benchmark the bundled snapshot, pass its path to the same job.
 
 ```sh
-sbatch scripts/discovery-benchmark.slurm data/pos.d
+sbatch scripts/discovery-benchmark.slurm data/benchmark-16384.pos
 ```
 
-Both CUDA methods run on the same GPU at cutoffs of 2.5, 5, and 10, with one warm-up and three timed repetitions per method. The job checks the histograms against the CPU for every cutoff. The Slurm log is `slurm-JOBID.out` and the combined results are in `build/run-JOBID/timings.csv`.
+Both methods run on the same GPU. The defaults are cutoffs of 2.5, 5, and 10, 100 bins, and three timed repetitions per method after one warm-up. When using a different snapshot, pass its path and set cutoffs that fit its box. You can also override the number of bins and repeats.
+
+```sh
+RDF_CUTOFFS='1 2 3' RDF_BINS=80 RDF_REPEATS=5 sbatch scripts/discovery-benchmark.slurm data/my-snapshot.pos
+```
+
+The job checks the histograms against the CPU at every cutoff. The Slurm log is `slurm-JOBID.out` and the combined results are in `build/run-JOBID/timings.csv`.
 
 `kernel_ms` is GPU kernel time. `total_ms` starts with the snapshot in CPU memory and includes allocations, grid construction, transfers, kernel execution, and cleanup. File reading, output, and candidate counting are outside the timed region. Distance calculations use double precision, with floating-point contraction disabled on both CPU and GPU to help the bins agree at boundaries.
 
 ## Reproduce the two-size benchmark
 
-Tile the Assignment 6 snapshot twice along each axis to get 131,072 atoms in a box with twice the original side lengths. This preserves the density and box proportions. The larger box repeats the original arrangement, so it is a controlled performance input derived from the same simulation.
+Tile the bundled snapshot twice along each axis to get 131,072 atoms in a box with twice the original side lengths. This preserves the density and box proportions. The larger box repeats the original arrangement, so it is a controlled performance input derived from the same simulation.
 
 ```sh
-python3 scripts/replicate_snapshot.py data/pos.d data/pos-131072.d
-sbatch --time=00:30:00 scripts/discovery-benchmark.slurm data/pos.d data/pos-131072.d
+python3 scripts/replicate_snapshot.py data/benchmark-16384.pos data/benchmark-131072.pos
+sbatch --time=00:30:00 scripts/discovery-benchmark.slurm data/benchmark-16384.pos data/benchmark-131072.pos
 ```
 
 The CUDA methods and CPU checks use the same cutoffs and bins for each input. The two-snapshot job uses one GPU for the entire comparison and identifies the input size in the `particles` column of the combined timing CSV. The extended wall-time request allows for the larger CPU all-pairs reference.

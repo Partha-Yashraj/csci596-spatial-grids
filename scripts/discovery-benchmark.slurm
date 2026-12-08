@@ -20,6 +20,20 @@ for snapshot in "$@"; do
     fi
 done
 
+read -r -a cutoffs <<< "${RDF_CUTOFFS:-2.5 5 10}"
+if (( ${#cutoffs[@]} == 0 )); then
+    echo "Set RDF_CUTOFFS to a space-separated list of positive distances." >&2
+    exit 1
+fi
+for cutoff in "${cutoffs[@]}"; do
+    if [[ ! "$cutoff" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$ ]]; then
+        echo "Invalid cutoff: $cutoff" >&2
+        exit 1
+    fi
+done
+bins=${RDF_BINS:-100}
+repeats=${RDF_REPEATS:-3}
+
 module load "${CUDA_MODULE:-cuda}"
 set -u
 nvcc --version
@@ -52,8 +66,8 @@ check_case two-cells tests/periodic.pos 5 4 1
 
 label=snapshot
 for snapshot in "$@"; do
-    for cutoff in 2.5 5 10; do
-        check_case "$label-$cutoff" "$snapshot" "$cutoff" 100 3
+    for cutoff in "${cutoffs[@]}"; do
+        check_case "$label-$cutoff" "$snapshot" "$cutoff" "$bins" "$repeats"
     done
     label=snapshot-2
 done

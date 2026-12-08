@@ -1,4 +1,5 @@
 /build/
 /slurm-*.out
-/data/
+/data/*
+!/data/benchmark-16384.pos
 /.DS_Store
