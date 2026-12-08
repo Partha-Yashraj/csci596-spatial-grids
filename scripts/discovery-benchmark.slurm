@@ -9,14 +9,16 @@
 
 set -eo pipefail
 
-if (( $# > 1 )); then
-    echo "Usage: sbatch scripts/discovery-benchmark.slurm [SNAPSHOT]" >&2
+if (( $# > 2 )); then
+    echo "Usage: sbatch scripts/discovery-benchmark.slurm [SNAPSHOT [SECOND_SNAPSHOT]]" >&2
     exit 1
 fi
-if (( $# == 1 )) && [[ ! -r "$1" ]]; then
-    echo "Cannot read snapshot: $1" >&2
-    exit 1
-fi
+for snapshot in "$@"; do
+    if [[ ! -r "$snapshot" ]]; then
+        echo "Cannot read snapshot: $snapshot" >&2
+        exit 1
+    fi
+done
 
 module load "${CUDA_MODULE:-cuda}"
 set -u
@@ -48,10 +50,15 @@ check_case() {
 check_case periodic tests/periodic.pos 2 4 1
 check_case two-cells tests/periodic.pos 5 4 1
 
-if (( $# == 1 )); then
+label=snapshot
+for snapshot in "$@"; do
     for cutoff in 2.5 5 10; do
-        check_case "snapshot-$cutoff" "$1" "$cutoff" 100 3
+        check_case "$label-$cutoff" "$snapshot" "$cutoff" 100 3
     done
+    label=snapshot-2
+done
+
+if (( $# > 0 )); then
     awk 'FNR != 1 || NR == 1' "$output"/snapshot-*.timing.csv > "$output/timings.csv"
     echo "Benchmark timings: $output/timings.csv"
 fi

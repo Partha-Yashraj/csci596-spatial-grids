@@ -71,3 +71,14 @@ sbatch scripts/discovery-benchmark.slurm data/pos.d
 Both CUDA methods run on the same GPU at cutoffs of 2.5, 5, and 10, with one warm-up and three timed repetitions per method. The job checks the histograms against the CPU for every cutoff. The Slurm log is `slurm-JOBID.out` and the combined results are in `build/run-JOBID/timings.csv`.
 
 `kernel_ms` is GPU kernel time. `total_ms` starts with the snapshot in CPU memory and includes allocations, grid construction, transfers, kernel execution, and cleanup. File reading, output, and candidate counting are outside the timed region. Distance calculations use double precision, with floating-point contraction disabled on both CPU and GPU to help the bins agree at boundaries.
+
+## Optional size comparison
+
+Tile the Assignment 6 snapshot twice along each axis to get 131,072 atoms in a box with twice the original side lengths. This preserves the density and box proportions. The larger box repeats the original arrangement, so it is a controlled performance input derived from the same simulation.
+
+```sh
+python3 scripts/replicate_snapshot.py data/pos.d data/pos-131072.d
+sbatch --time=00:30:00 scripts/discovery-benchmark.slurm data/pos.d data/pos-131072.d
+```
+
+The CUDA methods and CPU checks use the same cutoffs and bins for each input. The two-snapshot job uses one GPU for the entire comparison and identifies the input size in the `particles` column of the combined timing CSV. The extended wall-time request allows for the larger CPU all-pairs reference.
