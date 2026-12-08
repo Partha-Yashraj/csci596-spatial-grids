@@ -17,21 +17,26 @@ Both CUDA methods count each qualifying pair once and use the same distance and 
 
 ## Validation and results
 
-Both CUDA methods matched the CPU histogram bin for bin on the four-atom wraparound test, including the two-cell-per-axis case. They also matched the CPU at all three cutoffs on the 16,384-atom Assignment 6 snapshot.
+Both CUDA methods matched the CPU histogram bin for bin on the four-atom wraparound test at both cutoffs. They also matched on the 16,384-atom Assignment 6 snapshot and a 131,072-atom periodic replication at all three benchmark cutoffs.
 
-The benchmark used one NVIDIA Tesla P100 (16 GB) on USC Discovery with CUDA 12.6 and 100 histogram bins. Each measurement is the median of three runs after one warm-up per method and cutoff. The all-pairs method checked 134,209,536 candidate pairs at every cutoff.
+Discovery job `15892109` used one NVIDIA Tesla P100 (16 GB), CUDA 12.6, and 100 histogram bins. The table reports medians of three timed runs per method and cutoff, following one warm-up. All-pairs checked 134,209,536 candidate pairs at the smaller size and 8,589,869,056 at the larger size. Grid speedup is all-pairs total time divided by grid total time.
 
-| Cutoff | Grid candidate pairs | All-pairs kernel (ms) | Grid kernel (ms) | All-pairs total (ms) | Grid total (ms) | Grid speedup |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2.5 | 3,620,758 | 3.892 | 0.479 | 4.161 | 1.017 | 4.09× |
-| 5 | 28,976,751 | 4.049 | 3.521 | 4.311 | 3.958 | 1.09× |
-| 10 | 134,209,536 | 17.475 | 19.584 | 17.745 | 20.084 | 0.88× |
+| Atoms | Cutoff | Grid candidate pairs | All-pairs kernel (ms) | Grid kernel (ms) | All-pairs total (ms) | Grid total (ms) | Grid speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16,384 | 2.5 | 3,620,758 | 3.938 | 0.483 | 4.205 | 0.964 | 4.36× |
+| 16,384 | 5 | 28,976,751 | 4.038 | 3.567 | 4.301 | 4.039 | 1.06× |
+| 16,384 | 10 | 134,209,536 | 17.289 | 19.349 | 17.553 | 19.799 | 0.89× |
+| 131,072 | 2.5 | 24,991,528 | 191.863 | 2.285 | 192.604 | 4.484 | 42.96× |
+| 131,072 | 5 | 231,814,008 | 191.588 | 18.105 | 192.442 | 20.145 | 9.55× |
+| 131,072 | 10 | 1,855,450,494 | 193.130 | 141.087 | 193.847 | 143.690 | 1.35× |
 
-Speedup is all-pairs total time divided by grid total time. Total time includes grid construction and transfers. [Raw timings](results/p100-timings.csv)
+[Two-size raw timings](results/p100-two-sizes-timings.csv) · [Earlier single-size run](results/p100-timings.csv)
 
-![End-to-end grid speedup at cutoffs 2.5, 5, and 10 on a Tesla P100](results/p100-speedup.png)
+![End-to-end grid speedup at three cutoffs for the two input sizes on a Tesla P100](results/p100-speedup.png)
 
-At cutoff 2.5, the grid checked about 2.7% as many candidates as all-pairs and finished 4.09× faster. At cutoff 5, the end-to-end gain narrowed to 1.09×. At cutoff 10, the box had only two cells per axis, so every cell was within the search neighborhood under wraparound. The grid still checked every pair and took about 13% longer than all-pairs. The faster method changed between cutoffs 5 and 10 for this snapshot and implementation. Tests on other particle counts or GPU models would show how far that result generalizes.
+At cutoff 10, the smaller box had two cells along each axis. With periodic wraparound, every cell was a neighbor, and the grid checked every pair. It took about 13% longer than all-pairs. The larger box had five cells per axis. Each atom searched 27 of 125 cells, and the grid checked 21.6% of possible pairs. It ran 1.35× as fast at the same cutoff.
+
+Cutoff 2.5 gave the largest gains at both sizes. At 16,384 atoms and cutoff 5, the median gain was modest, and one grid trial took longer than all three all-pairs trials. Both inputs came from one particle arrangement at the same density. The results describe these boxes on one GPU.
 
 ## Run the CPU reference
 
@@ -72,7 +77,7 @@ Both CUDA methods run on the same GPU at cutoffs of 2.5, 5, and 10, with one war
 
 `kernel_ms` is GPU kernel time. `total_ms` starts with the snapshot in CPU memory and includes allocations, grid construction, transfers, kernel execution, and cleanup. File reading, output, and candidate counting are outside the timed region. Distance calculations use double precision, with floating-point contraction disabled on both CPU and GPU to help the bins agree at boundaries.
 
-## Optional size comparison
+## Reproduce the two-size benchmark
 
 Tile the Assignment 6 snapshot twice along each axis to get 131,072 atoms in a box with twice the original side lengths. This preserves the density and box proportions. The larger box repeats the original arrangement, so it is a controlled performance input derived from the same simulation.
 
