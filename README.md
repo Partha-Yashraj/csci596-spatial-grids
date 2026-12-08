@@ -13,16 +13,25 @@ A pair-distance histogram shows which separations between atoms are common. For 
 | All-pairs with cutoff | Visit every unique pair. Reject out-of-range pairs using squared distance before taking a square root or updating the histogram. |
 | Spatial grid with the same cutoff | Group atoms into cells at least as wide as the cutoff. Visit the same and neighboring cells with periodic wraparound, then apply the same distance test. |
 
-Both methods will count a qualifying pair once and produce the same integer histogram. A serial C implementation provides a correctness reference, including a small periodic-boundary test.
+Both CUDA methods count each qualifying pair once and use the same distance and binning rules. A serial C implementation provides a correctness reference.
 
-## Expected results
+## Validation and results
 
-The grid should help most for larger snapshots and short cutoffs. For smaller inputs or wider cutoffs, grid construction, transfers, and uneven work across threads may offset the saved distance checks. The benchmark will vary particle count and cutoff on one Discovery GPU and report candidate pair counts, kernel time, and total runtime including setup and transfers.
+Both CUDA methods matched the CPU histogram bin for bin on the four-atom wraparound test, including the two-cell-per-axis case. They also matched the CPU at all three cutoffs on the 16,384-atom Assignment 6 snapshot.
 
-## Project status
+The benchmark used one NVIDIA Tesla P100 (16 GB) on USC Discovery with CUDA 12.6 and 100 histogram bins. Each measurement is the median of three runs after one warm-up per method and cutoff. The all-pairs method checked 134,209,536 candidate pairs at every cutoff.
 
-- **Implemented:** CPU reference, both CUDA methods, and a Discovery validation and benchmark job.
-- **Pending:** run the CUDA checks and timing sweep on Discovery, then summarize the measured results.
+| Cutoff | Grid candidate pairs | All-pairs kernel (ms) | Grid kernel (ms) | All-pairs total (ms) | Grid total (ms) | Grid speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.5 | 3,620,758 | 3.892 | 0.479 | 4.161 | 1.017 | 4.09× |
+| 5 | 28,976,751 | 4.049 | 3.521 | 4.311 | 3.958 | 1.09× |
+| 10 | 134,209,536 | 17.475 | 19.584 | 17.745 | 20.084 | 0.88× |
+
+Speedup is all-pairs total time divided by grid total time. Total time includes grid construction and transfers. [Raw timings](results/p100-timings.csv)
+
+![End-to-end grid speedup at cutoffs 2.5, 5, and 10 on a Tesla P100](results/p100-speedup.png)
+
+At cutoff 2.5, the grid checked about 2.7% as many candidates as all-pairs and finished 4.09× faster. At cutoff 5, the end-to-end gain narrowed to 1.09×. At cutoff 10, the box had only two cells per axis, so every cell was within the search neighborhood under wraparound. The grid still checked every pair and took about 13% longer than all-pairs. The faster method changed between cutoffs 5 and 10 for this snapshot and implementation. Tests on other particle counts or GPU models would show how far that result generalizes.
 
 ## Run the CPU reference
 
