@@ -61,7 +61,7 @@ static inline CellGrid build_cell_grid(const RdfInput &input)
 {
     CellGrid grid;
     // Wider cells are still valid and keep storage proportional to the particle count.
-    const int axis_limit = std::max(2, static_cast<int>(std::ceil(std::cbrt(input.count))));
+    const int axis_limit = std::max(4, static_cast<int>(std::ceil(std::cbrt(input.count))));
     size_t cell_count = 1;
     for (int axis = 0; axis < 3; ++axis) {
         const double length = input.parameters.box[axis];

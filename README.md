@@ -21,8 +21,8 @@ The grid should help most for larger snapshots and short cutoffs. For smaller in
 
 ## Project status
 
-- **Available:** CPU correctness reference, periodic test case, and Discovery GPU check job.
-- **Planned:** matched CUDA implementations, benchmark sweep, and results plot.
+- **Implemented:** CPU reference, both CUDA methods, and a Discovery validation and benchmark job.
+- **Pending:** run the CUDA checks and timing sweep on Discovery, then summarize the measured results.
 
 ## Run the CPU reference
 
@@ -44,3 +44,21 @@ sbatch --account=YOUR_ALLOCATION scripts/discovery-check.slurm
 ```
 
 The job reports the CUDA compiler version and the assigned GPU model. See the [USC CARC GPU programming guide](https://www.carc.usc.edu/user-guides/advanced-hpc-programming/gpu-programming).
+
+## Validate and benchmark on Discovery
+
+Run the job from the checkout root. It builds for a P100, then verifies both CUDA methods against the CPU on the four-particle test. It checks two cutoffs, including a case with two cells per axis that can expose duplicate searches across periodic boundaries.
+
+```sh
+sbatch scripts/discovery-benchmark.slurm
+```
+
+After the small checks pass, copy the Assignment 6 snapshot to `data/pos.d` on Discovery and submit the full comparison:
+
+```sh
+sbatch scripts/discovery-benchmark.slurm data/pos.d
+```
+
+Both CUDA methods run on the same GPU at cutoffs of 2.5, 5, and 10, with one warm-up and three timed repetitions per method. The job checks the histograms against the CPU for every cutoff. The Slurm log is `slurm-JOBID.out` and the combined results are in `build/run-JOBID/timings.csv`.
+
+`kernel_ms` is GPU kernel time. `total_ms` starts with the snapshot in CPU memory and includes allocations, grid construction, transfers, kernel execution, and cleanup. File reading, output, and candidate counting are outside the timed region. Distance calculations use double precision, with floating-point contraction disabled on both CPU and GPU to help the bins agree at boundaries.
